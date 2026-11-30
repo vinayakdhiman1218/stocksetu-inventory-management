@@ -35,7 +35,7 @@ function openAdjustmentModal(){
 
 function openProductModal(item={}) {
   const editing=Boolean(item.id);const val=(key,def='')=>escapeHTML(item[key]??def);
-  showModal(editing?'Edit product':'Add a product',editing?'Update this item in your catalogue.':'Add a new item to your inventory.',`<form data-form="product"><input type="hidden" name="id" value="${val('id')}"><div class="modal-grid"><div class="field"><label>Product name</label><input name="name" value="${val('name')}" placeholder="e.g. Basmati rice" required></div><div class="field"><label>Product code / SKU</label><input name="sku" value="${val('sku')}" placeholder="e.g. GRC-021" required></div><div class="field"><label>Category</label><input name="category" value="${val('category')}" placeholder="e.g. Groceries" required></div><div class="field"><label>Quantity on hand</label><input name="quantity" type="number" min="0" value="${val('quantity','1')}" required></div><div class="field"><label>Unit</label><select name="unit">${['pieces','packs','boxes','bottles','bags','bundles'].map(unit=>`<option ${val('unit','pieces')===unit?'selected':''}>${unit}</option>`).join('')}</select></div><div class="field"><label>Reorder level</label><input name="reorder" type="number" min="0" value="${val('reorder','10')}" required></div><div class="field"><label>Buy price (₹)</label><input name="cost" type="number" min="0" step=".01" value="${val('cost','0')}" required></div><div class="field"><label>Sell price (₹)</label><input name="price" type="number" min="0" step=".01" value="${val('price','0')}" required></div><div class="field full-field"><label>Supplier</label><input name="supplier" value="${val('supplier')}" placeholder="Supplier name"></div></div><p class="form-error" hidden>This SKU is already in your catalogue.</p><div class="modal-actions"><button class="btn btn-light btn-sm modal-cancel" type="button">Cancel</button><button class="btn btn-sm" type="submit">${editing?'Save changes':'Add product'} ${icon('check')}</button></div></form>`);
+  showModal(editing?'Edit product':'Add a product',editing?'Update this item in your catalogue.':'Add a new item to your inventory.',`<form data-form="product"><input type="hidden" name="id" value="${val('id')}"><div class="modal-grid"><div class="field"><label>Product name</label><input name="name" value="${val('name')}" placeholder="e.g. Basmati rice" required></div><div class="field"><label>Product code / SKU</label><input name="sku" value="${val('sku')}" placeholder="e.g. GRC-021" required></div><div class="field"><label>Category</label><input name="category" value="${val('category')}" placeholder="e.g. Groceries" required></div><div class="field"><label>Quantity on hand</label><input name="quantity" type="number" min="0" value="${val('quantity','1')}" required></div><div class="field"><label>Unit</label><select name="unit">${['pieces','packs','boxes','bottles','bags','bundles'].map(unit=>`<option ${val('unit','pieces')===unit?'selected':''}>${unit}</option>`).join('')}</select></div><div class="field"><label>Reorder level</label><input name="reorder" type="number" min="0" value="${val('reorder','10')}" required></div><div class="field"><label>Buy price (₹)</label><input name="cost" type="number" min="0" step=".01" value="${val('cost','0')}" required></div><div class="field"><label>Sell price (₹)</label><input name="price" type="number" min="0" step=".01" value="${val('price','0')}" required></div><div class="field"><label>Wholesale price (₹)</label><input name="wholesale" type="number" min="0" step=".01" value="${val('wholesale','0')}"></div><div class="field full-field"><label>Supplier</label><input name="supplier" value="${val('supplier')}" placeholder="Supplier name"></div></div><p class="form-error" hidden>This SKU is already in your catalogue.</p><div class="modal-actions"><button class="btn btn-light btn-sm modal-cancel" type="button">Cancel</button><button class="btn btn-sm" type="submit">${editing?'Save changes':'Add product'} ${icon('check')}</button></div></form>`);
 }
 
 async function handleProductForm(form,data,type) {
@@ -43,7 +43,7 @@ async function handleProductForm(form,data,type) {
     const existing=state.products.find(p=>p.id===data.id); const sku=String(data.sku).trim();
     if (!existing && typeof planCanAddProduct === 'function' && !planCanAddProduct()) { upgradeModal('silver'); return; }
     if(state.products.some(p=>p.sku.toLowerCase()===sku.toLowerCase()&&p.id!==data.id)){form.querySelector('.form-error').hidden=false;return;}
-    const value={id:data.id||crypto.randomUUID(),name:String(data.name).trim(),sku,category:String(data.category).trim(),quantity:Number(data.quantity),unit:data.unit,cost:Number(data.cost),price:Number(data.price),supplier:String(data.supplier),reorder:Number(data.reorder)};
+    const value={id:data.id||crypto.randomUUID(),name:String(data.name).trim(),sku,category:String(data.category).trim(),quantity:Number(data.quantity),unit:data.unit,cost:Number(data.cost),price:Number(data.price),wholesale:Number(data.wholesale)||0,supplier:String(data.supplier),reorder:Number(data.reorder)};
     if (!Number.isFinite(value.quantity) || value.quantity < 0) { toast('Stock quantity cannot be negative.'); return; }
     
     if (!existing) {
@@ -58,6 +58,7 @@ async function handleProductForm(form,data,type) {
             quantity: value.quantity,
             cost_price: value.cost,
             selling_price: value.price,
+            wholesale_price: value.wholesale,
             supplier: value.supplier,
             min_stock: value.reorder
           })
@@ -83,6 +84,7 @@ async function handleProductForm(form,data,type) {
             quantity: value.quantity,
             cost_price: value.cost,
             selling_price: value.price,
+            wholesale_price: value.wholesale,
             supplier: value.supplier,
             min_stock: value.reorder
           })

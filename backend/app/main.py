@@ -49,6 +49,8 @@ try:
             ("unit", "VARCHAR(30) NOT NULL DEFAULT 'pieces'"),
             ("supplier", "VARCHAR(160) NOT NULL DEFAULT ''"),
             ("user_id", "INTEGER REFERENCES users(id)"),
+            ("wholesale_price", "FLOAT"),
+            ("custom_fields", "VARCHAR(2000) DEFAULT '{}'"),
         ):
             if column_name not in product_columns:
                 connection.execute(text(f"ALTER TABLE products ADD COLUMN {column_name} {definition}"))
@@ -58,6 +60,14 @@ try:
                 connection.execute(text(f"ALTER TABLE {table_name} ADD COLUMN user_id INTEGER REFERENCES users(id)"))
             if "created_at" not in columns:
                 connection.execute(text(f"ALTER TABLE {table_name} ADD COLUMN created_at TIMESTAMP WITH TIME ZONE"))
+            if table_name in ("sales", "purchases") and "deleted_at" not in columns:
+                connection.execute(text(f"ALTER TABLE {table_name} ADD COLUMN deleted_at TIMESTAMP WITH TIME ZONE"))
+            if table_name == "sales" and "tcs" not in columns:
+                connection.execute(text("ALTER TABLE sales ADD COLUMN tcs FLOAT"))
+            if table_name == "sales" and "tds" not in columns:
+                connection.execute(text("ALTER TABLE sales ADD COLUMN tds FLOAT"))
+            if table_name == "sales" and "unit_price" not in columns:
+                connection.execute(text("ALTER TABLE sales ADD COLUMN unit_price FLOAT"))
             connection.execute(text(f"CREATE INDEX IF NOT EXISTS ix_{table_name}_user_id ON {table_name} (user_id)"))
         connection.execute(text("CREATE INDEX IF NOT EXISTS ix_products_user_id ON products (user_id)"))
         # Add unit_price column to sales if missing.
@@ -108,7 +118,7 @@ try:
             pass
         # Team members + audit logs + refresh tokens.
         try:
-            Base.metadata.create_all(bind=engine, tables=[models.TeamMember.__table__, models.AuditLog.__table__, models.RefreshToken.__table__])
+            Base.metadata.create_all(bind=engine, tables=[models.TeamMember.__table__, models.AuditLog.__table__, models.RefreshToken.__table__, models.Expense.__table__])
         except Exception:
             pass
 
@@ -306,8 +316,11 @@ def add_purchase(purchase: schemas.PurchaseCreate, db: Session = Depends(get_db)
 
 
 @app.get("/purchases")
-def get_purchases(db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
-    return db.query(models.Purchase).filter(models.Purchase.user_id == current_user.id).order_by(models.Purchase.id.desc()).all()
+def get_purchases(include_deleted: bool = False, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    q = db.query(models.Purchase).filter(models.Purchase.user_id == current_user.id)
+    if not include_deleted:
+        q = q.filter(models.Purchase.deleted_at.is_(None))
+    return q.order_by(models.Purchase.id.desc()).all()
 
 
 # Sales reduce stock only for products in the current workspace.
@@ -324,7 +337,7 @@ def add_sale(sale: schemas.SaleCreate, db: Session = Depends(get_db), current_us
         raise HTTPException(status_code=400, detail="Invalid price")
     total = sale.quantity * unit_price
     product.quantity -= sale.quantity
-    new_sale = models.Sale(user_id=current_user.id, product_id=product.id, quantity=sale.quantity, total_amount=total, unit_price=unit_price, created_at=datetime.now(timezone.utc))
+    new_sale = models.Sale(user_id=current_user.id, product_id=product.id, quantity=sale.quantity, total_amount=total, unit_price=unit_price, tcs=sale.tcs or 0, tds=sale.tds or 0, created_at=datetime.now(timezone.utc))
     db.add(new_sale)
     db.commit()
     db.refresh(new_sale)
@@ -332,35 +345,88 @@ def add_sale(sale: schemas.SaleCreate, db: Session = Depends(get_db), current_us
 
 
 @app.get("/sales")
-def get_sales(db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
-    return db.query(models.Sale).filter(models.Sale.user_id == current_user.id).order_by(models.Sale.id.desc()).all()
+def get_sales(include_deleted: bool = False, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    q = db.query(models.Sale).filter(models.Sale.user_id == current_user.id)
+    if not include_deleted:
+        q = q.filter(models.Sale.deleted_at.is_(None))
+    return q.order_by(models.Sale.id.desc()).all()
 
 
 @app.delete("/sales/{sale_id}")
 def delete_sale(sale_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
-    sale = db.query(models.Sale).filter(models.Sale.id == sale_id, models.Sale.user_id == current_user.id).first()
+    sale = db.query(models.Sale).filter(models.Sale.id == sale_id, models.Sale.user_id == current_user.id, models.Sale.deleted_at.is_(None)).first()
     if sale is None:
         raise HTTPException(status_code=404, detail="Sale not found")
-    # Restore stock
     product = db.query(models.Product).filter(models.Product.id == sale.product_id, models.Product.user_id == current_user.id).first()
     if product is not None:
         product.quantity += sale.quantity
-    db.delete(sale)
+    sale.deleted_at = datetime.now(timezone.utc)
     db.commit()
-    return {"message": "Sale deleted", "restored": sale.quantity if product else 0}
+    return {"message": "Sale moved to trash", "restored": sale.quantity if product else 0}
+
+
+@app.post("/sales/{sale_id}/restore")
+def restore_sale(sale_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    sale = db.query(models.Sale).filter(models.Sale.id == sale_id, models.Sale.user_id == current_user.id, models.Sale.deleted_at.isnot(None)).first()
+    if sale is None:
+        raise HTTPException(status_code=404, detail="Deleted sale not found")
+    product = db.query(models.Product).filter(models.Product.id == sale.product_id, models.Product.user_id == current_user.id).first()
+    if product is not None and product.quantity < sale.quantity:
+        raise HTTPException(status_code=400, detail="Not enough stock to restore")
+    if product is not None:
+        product.quantity -= sale.quantity
+    sale.deleted_at = None
+    db.commit()
+    return {"message": "Sale restored"}
 
 
 @app.delete("/purchases/{purchase_id}")
 def delete_purchase(purchase_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
-    purchase = db.query(models.Purchase).filter(models.Purchase.id == purchase_id, models.Purchase.user_id == current_user.id).first()
+    purchase = db.query(models.Purchase).filter(models.Purchase.id == purchase_id, models.Purchase.user_id == current_user.id, models.Purchase.deleted_at.is_(None)).first()
     if purchase is None:
         raise HTTPException(status_code=404, detail="Purchase not found")
     product = db.query(models.Product).filter(models.Product.id == purchase.product_id, models.Product.user_id == current_user.id).first()
     if product is not None:
         product.quantity = max(0, product.quantity - purchase.quantity)
-    db.delete(purchase)
+    purchase.deleted_at = datetime.now(timezone.utc)
     db.commit()
-    return {"message": "Purchase deleted"}
+    return {"message": "Purchase moved to trash"}
+
+
+@app.post("/purchases/{purchase_id}/restore")
+def restore_purchase(purchase_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    purchase = db.query(models.Purchase).filter(models.Purchase.id == purchase_id, models.Purchase.user_id == current_user.id, models.Purchase.deleted_at.isnot(None)).first()
+    if purchase is None:
+        raise HTTPException(status_code=404, detail="Deleted purchase not found")
+    product = db.query(models.Product).filter(models.Product.id == purchase.product_id, models.Product.user_id == current_user.id).first()
+    if product is not None:
+        product.quantity += purchase.quantity
+    purchase.deleted_at = None
+    db.commit()
+    return {"message": "Purchase restored"}
+
+
+# ================= EXPENSES =================
+
+@app.post("/expenses")
+def add_expense(payload: schemas.ExpenseCreate, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    exp = models.Expense(user_id=current_user.id, date=payload.date or datetime.now(timezone.utc), category=payload.category or "General", amount=payload.amount, itc=payload.itc or 0, note=payload.note or "", created_at=datetime.now(timezone.utc))
+    db.add(exp); db.commit(); db.refresh(exp)
+    return {"id": exp.id, "message": "Expense added"}
+
+
+@app.get("/expenses")
+def get_expenses(db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    return db.query(models.Expense).filter(models.Expense.user_id == current_user.id).order_by(models.Expense.id.desc()).all()
+
+
+@app.delete("/expenses/{expense_id}")
+def delete_expense(expense_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    exp = db.query(models.Expense).filter(models.Expense.id == expense_id, models.Expense.user_id == current_user.id).first()
+    if exp is None:
+        raise HTTPException(status_code=404, detail="Expense not found")
+    db.delete(exp); db.commit()
+    return {"message": "Expense deleted"}
 
 
 @app.get("/dashboard")

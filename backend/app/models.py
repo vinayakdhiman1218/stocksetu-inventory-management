@@ -14,6 +14,8 @@ class Product(Base):
     unit = Column(String(30), nullable=False, default="pieces")
     cost_price = Column(Float)
     selling_price = Column(Float)
+    wholesale_price = Column(Float, nullable=True)
+    custom_fields = Column(String(2000), nullable=True, default="{}")
     supplier = Column(String(160), nullable=False, default="")
     min_stock = Column(Integer, default=5)
     created_at = Column(DateTime(timezone=True), nullable=True)
@@ -38,6 +40,7 @@ class Purchase(Base):
     quantity = Column(Integer, nullable=False)
     total_cost = Column(Float, nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=True)
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
 
 class Sale(Base):
     __tablename__ = "sales"
@@ -48,6 +51,22 @@ class Sale(Base):
     quantity = Column(Integer, nullable=False)
     total_amount = Column(Float, nullable=False)
     unit_price = Column(Float, nullable=True)
+    tcs = Column(Float, nullable=True, default=0)
+    tds = Column(Float, nullable=True, default=0)
+    created_at = Column(DateTime(timezone=True), nullable=True)
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class Expense(Base):
+    __tablename__ = "expenses"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    date = Column(DateTime(timezone=True), nullable=True)
+    category = Column(String(80), nullable=False, default="General")
+    amount = Column(Float, nullable=False, default=0)
+    itc = Column(Float, nullable=True, default=0)
+    note = Column(String(300), nullable=True, default="")
     created_at = Column(DateTime(timezone=True), nullable=True)
 
 

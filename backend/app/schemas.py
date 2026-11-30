@@ -35,6 +35,8 @@ class SaleCreate(BaseModel):
     product_id: int = Field(gt=0)
     quantity: int = Field(gt=0)
     unit_price: Optional[float] = Field(default=None, ge=0)
+    tcs: Optional[float] = Field(default=0, ge=0)
+    tds: Optional[float] = Field(default=0, ge=0)
 
 class AssistantAsk(BaseModel):
     question: str = Field(default="", max_length=500)
@@ -179,3 +181,11 @@ class WhatsAppSettingsOut(BaseModel):
     low_stock_alerts: bool
     due_invoice_alerts: bool
     daily_summary: bool
+
+
+class ExpenseCreate(BaseModel):
+    date: Optional[datetime] = None
+    category: str = Field(default="General", max_length=80)
+    amount: float = Field(ge=0)
+    itc: Optional[float] = Field(default=0, ge=0)
+    note: Optional[str] = Field(default="", max_length=300)

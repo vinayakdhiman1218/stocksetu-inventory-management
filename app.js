@@ -41,7 +41,7 @@ const icon = (name, cls = '') => `<svg class="icon ${cls}" viewBox="0 0 24 24" f
 const brand = () => `<a class="brand" href="#/" aria-label="StockSetu home"><span class="brand-mark">${icon('mark')}</span><span>stocksetu</span></a>`;
 const root = document.querySelector('#app');
 document.documentElement.dataset.theme = localStorage.getItem('stocksetu-theme') === 'dark' ? 'dark' : 'light';
-const seed = { products: [], sales: [], purchases: [], customers: [], suppliers: [], activity: [], movements: [], returns: [], settings: { businessName: 'Store Workspace', owner: 'Workspace Owner', phone: '', email: '', address: '', currency: 'INR' } };
+const seed = { products: [], sales: [], purchases: [], customers: [], suppliers: [], activity: [], movements: [], returns: [], expenses: [], settings: { businessName: 'Store Workspace', owner: 'Workspace Owner', phone: '', email: '', address: '', currency: 'INR' } };
 const state = Object.fromEntries(Object.entries(seed).map(([key, fallback]) => [key, readStore(key, fallback)]));
 let activePage = 'Overview';
 let activeSettingsTab = 'profile';
@@ -87,10 +87,17 @@ const API_BASE_URL = isLocalPreview && location.port !== '8000'
   ? 'http://127.0.0.1:8000'
   : '';
 
+async function loadExpensesFromBackend() {
+  try {
+    const expenses = await apiRequest('/expenses');
+    state.expenses = expenses.map(e => ({ id: String(e.id), date: e.date ? e.date.slice(0,10) : daysAgo(0), category: e.category, amount: Number(e.amount), itc: Number(e.itc||0), note: e.note||'' }));
+    if (location.hash === '#/dashboard' || location.hash.startsWith('#/dashboard')) renderDashboard();
+  } catch (error) { /* offline */ }
+}
+
 async function loadProductsFromBackend() {
   try {
     const products = await apiRequest('/products');
-
     state.products = products.map(product => ({
       id: String(product.id),
       name: product.name,
@@ -100,6 +107,7 @@ async function loadProductsFromBackend() {
       unit: product.unit || 'pcs',
       cost: Number(product.cost_price ?? 0),
       price: Number(product.selling_price ?? 0),
+      wholesale: Number(product.wholesale_price ?? 0),
       supplier: product.supplier || '',
       reorder: Math.max(0, Number(product.min_stock ?? 5))
     }));
@@ -186,7 +194,7 @@ async function apiRequest(path, options = {}) {
 
 async function persistProductChanges(entries) {
   const applied = [];
-  const payload = product => ({ name: product.name, sku: product.sku, category: product.category, quantity: product.quantity, unit: product.unit, cost_price: product.cost, selling_price: product.price, supplier: product.supplier || '', min_stock: product.reorder });
+  const payload = product => ({ name: product.name, sku: product.sku, category: product.category, quantity: product.quantity, unit: product.unit, cost_price: product.cost, selling_price: product.price, wholesale_price: product.wholesale || 0, supplier: product.supplier || '', min_stock: product.reorder });
   try {
     for (const { product, changes } of entries) {
       const previous = { quantity: product.quantity, cost: product.cost, supplier: product.supplier };
@@ -283,7 +291,8 @@ function renderPage(page) {
   if (page === 'Reports') return reportsPage();
   if (page === 'StockSathi') return assistantPage();
   if (page === 'Settings') return settingsPage();
-  if (page === 'Plans') return planPage();
+  if (page === 'Expenses') return expensesPage();
+  if (page === 'Trash') { loadTrash(); return trashPage(); }
   return overviewPage();
 }
 function drawDashboardChart() {
@@ -387,7 +396,9 @@ if(action==='delete-product'){
 }
 
   if(action==='new-return')openReturnModal();
-  if(action==='new-purchase')openPurchaseModal();
+  if(action==='add-expense')openExpenseModal();
+  if(action==='restore-sale')restoreSaleUI(id);
+  if(action==='restore-purchase')restorePurchaseUI(id);
   if(action==='stock-adjust')openAdjustmentModal();
   if(action==='add-customer')openContactModal('customer');
   if(action==='add-supplier')openContactModal('supplier');
@@ -430,7 +441,7 @@ async function handleForm(event) {
   if(type==='sale')return handleSaleForm(form,data,type);
   if(type==='purchase')return handlePurchaseForm(form,data,type);
   if(type==='adjustment')return handleAdjustmentForm(form,data,type);
-  if(type==='return')return handleReturnForm(form,data,type);
+  if(type==='expense')return handleExpenseForm(form,data,type);
   if(type==='customer'||type==='supplier')return handleContactForm(form,data,type);
   if(type==='assistant'){askStockSathi(data.question);return;}
 }
@@ -438,7 +449,7 @@ async function handleForm(event) {
 function saveAll(keys){keys.forEach(saveStore);}
 function showModal(title,subtitle,body) {
   document.querySelector('.modal-backdrop')?.remove();const overlay=document.createElement('div');overlay.className='modal-backdrop';overlay.innerHTML=`<section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="modal-head"><div><h2 id="modal-title">${escapeHTML(title)}</h2><p>${escapeHTML(subtitle)}</p></div><button class="modal-close" data-action="close-modal" aria-label="Close">${icon('close')}</button></div>${body}</section>`;document.body.append(overlay);
-  overlay.addEventListener('click',event=>{if(event.target===overlay){closeModal();return;}const modalAction=event.target.closest('[data-action]');if(modalAction){if(modalAction.dataset.action==='close-modal'){closeModal();return;}if(typeof handlePlanAction==='function')handlePlanAction(modalAction.dataset.action,modalAction);}const addSale=event.target.closest('.sale-add-line');if(addSale){overlay.querySelector('.sale-lines').insertAdjacentHTML('beforeend',saleLineMarkup(overlay.dataset.saleOptions));updateSalePreview(overlay.querySelector('form'));}const addPurchase=event.target.closest('.purchase-add-line');if(addPurchase){overlay.querySelector('.purchase-lines').insertAdjacentHTML('beforeend',purchaseLineMarkup(overlay.dataset.purchaseOptions));updatePurchasePreview(overlay.querySelector('form'));}const remove=event.target.closest('.sale-remove');if(remove&&!remove.disabled){remove.closest('.sale-line-row').remove();updateSalePreview(overlay.querySelector('form'));}const removePurchase=event.target.closest('.purchase-remove');if(removePurchase&&!removePurchase.disabled){removePurchase.closest('.purchase-line-row').remove();updatePurchasePreview(overlay.querySelector('form'));}});overlay.addEventListener('input',event=>{if(event.target.matches('.sale-quantity'))updateSalePreview(overlay.querySelector('form'));if(event.target.matches('.purchase-quantity,.purchase-cost'))updatePurchasePreview(overlay.querySelector('form'));if(event.target.matches('[name="customer"]')){const existing=state.customers.find(customer=>customer.name.toLowerCase()===event.target.value.trim().toLowerCase());if(existing)overlay.querySelector('[name="customerPhone"]').value=existing.phone||'';}});overlay.addEventListener('change',event=>{if(event.target.matches('.sale-product')){const row=event.target.closest('.sale-line-row');const opt=event.target.selectedOptions[0];if(row&&opt){const priceInput=row.querySelector('.sale-price');if(priceInput&&opt.dataset.price!=null)priceInput.value=opt.dataset.price;const qtyInput=row.querySelector('.sale-quantity');if(qtyInput&&opt.dataset.stock!=null)qtyInput.max=opt.dataset.stock;}updateSalePreview(overlay.querySelector('form'));}if(event.target.matches('.purchase-product')){const row=event.target.closest('.purchase-line-row');row.querySelector('.purchase-cost').value=event.target.selectedOptions[0]?.dataset.cost||'0';updatePurchasePreview(overlay.querySelector('form'));}if(event.target.matches('[name="customer"]')){const existing=state.customers.find(customer=>customer.name.toLowerCase()===event.target.value.trim().toLowerCase());if(existing)overlay.querySelector('[name="customerPhone"]').value=existing.phone||'';}});overlay.querySelector('.modal-close').addEventListener('click',closeModal);overlay.querySelector('.modal-cancel')?.addEventListener('click',closeModal);overlay.querySelector('form')?.addEventListener('submit',handleForm);overlay.querySelector('input,select')?.focus();if(overlay.querySelector('[data-form="sale"]')){overlay.dataset.saleOptions=document.querySelector('.sale-lines select')?.innerHTML||'';const firstRow=overlay.querySelector('.sale-line-row');const opt=firstRow?.querySelector('.sale-product')?.selectedOptions?.[0];if(firstRow&&opt){const pi=firstRow.querySelector('.sale-price');if(pi&&opt.dataset.price!=null)pi.value=opt.dataset.price;const qi=firstRow.querySelector('.sale-quantity');if(qi&&opt.dataset.stock!=null)qi.max=opt.dataset.stock;}updateSalePreview(overlay.querySelector('form'));}if(overlay.querySelector('[data-form="purchase"]')){overlay.dataset.purchaseOptions=overlay.querySelector('.purchase-lines select')?.innerHTML||'';updatePurchasePreview(overlay.querySelector('form'));}
+  overlay.addEventListener('click',event=>{if(event.target===overlay){closeModal();return;}const modalAction=event.target.closest('[data-action]');if(modalAction){if(modalAction.dataset.action==='close-modal'){closeModal();return;}if(typeof handlePlanAction==='function')handlePlanAction(modalAction.dataset.action,modalAction);}const addSale=event.target.closest('.sale-add-line');if(addSale){overlay.querySelector('.sale-lines').insertAdjacentHTML('beforeend',saleLineMarkup(overlay.dataset.saleOptions));updateSalePreview(overlay.querySelector('form'));}const addPurchase=event.target.closest('.purchase-add-line');if(addPurchase){overlay.querySelector('.purchase-lines').insertAdjacentHTML('beforeend',purchaseLineMarkup(overlay.dataset.purchaseOptions));updatePurchasePreview(overlay.querySelector('form'));}const remove=event.target.closest('.sale-remove');if(remove&&!remove.disabled){remove.closest('.sale-line-row').remove();updateSalePreview(overlay.querySelector('form'));}const removePurchase=event.target.closest('.purchase-remove');if(removePurchase&&!removePurchase.disabled){removePurchase.closest('.purchase-line-row').remove();updatePurchasePreview(overlay.querySelector('form'));}});overlay.addEventListener('input',event=>{if(event.target.matches('.sale-quantity,.sale-price,[name="tcsPercent"],[name="tdsPercent"]'))updateSalePreview(overlay.querySelector('form'));if(event.target.matches('.purchase-quantity,.purchase-cost'))updatePurchasePreview(overlay.querySelector('form'));if(event.target.matches('[name="customer"]')){const existing=state.customers.find(customer=>customer.name.toLowerCase()===event.target.value.trim().toLowerCase());if(existing)overlay.querySelector('[name="customerPhone"]').value=existing.phone||'';}});overlay.addEventListener('change',event=>{if(event.target.matches('.sale-product')){const row=event.target.closest('.sale-line-row');const opt=event.target.selectedOptions[0];if(row&&opt){const priceInput=row.querySelector('.sale-price');if(priceInput&&opt.dataset.price!=null)priceInput.value=opt.dataset.price;const qtyInput=row.querySelector('.sale-quantity');if(qtyInput&&opt.dataset.stock!=null)qtyInput.max=opt.dataset.stock;}updateSalePreview(overlay.querySelector('form'));}if(event.target.matches('.purchase-product')){const row=event.target.closest('.purchase-line-row');row.querySelector('.purchase-cost').value=event.target.selectedOptions[0]?.dataset.cost||'0';updatePurchasePreview(overlay.querySelector('form'));}if(event.target.matches('[name="customer"]')){const existing=state.customers.find(customer=>customer.name.toLowerCase()===event.target.value.trim().toLowerCase());if(existing)overlay.querySelector('[name="customerPhone"]').value=existing.phone||'';}});overlay.querySelector('.modal-close').addEventListener('click',closeModal);overlay.querySelector('.modal-cancel')?.addEventListener('click',closeModal);overlay.querySelector('form')?.addEventListener('submit',handleForm);overlay.querySelector('input,select')?.focus();if(overlay.querySelector('[data-form="sale"]')){overlay.dataset.saleOptions=document.querySelector('.sale-lines select')?.innerHTML||'';const firstRow=overlay.querySelector('.sale-line-row');const opt=firstRow?.querySelector('.sale-product')?.selectedOptions?.[0];if(firstRow&&opt){const pi=firstRow.querySelector('.sale-price');if(pi&&opt.dataset.price!=null)pi.value=opt.dataset.price;const qi=firstRow.querySelector('.sale-quantity');if(qi&&opt.dataset.stock!=null)qi.max=opt.dataset.stock;}updateSalePreview(overlay.querySelector('form'));}if(overlay.querySelector('[data-form="purchase"]')){overlay.dataset.purchaseOptions=overlay.querySelector('.purchase-lines select')?.innerHTML||'';updatePurchasePreview(overlay.querySelector('form'));}
 }
 function closeModal(){document.querySelector('.modal-backdrop')?.remove();}
 function downloadCSV(filename,rows){const csv='\ufeff'+rows.map(row=>row.map(value=>{const text=String(value??'');const safe=/^[\t\r=+\-@]/.test(text)?`'${text}`:text;return `"${safe.replaceAll('"','""')}"`;}).join(',')).join('\n');const link=document.createElement('a');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));link.href=url;link.download=filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast(`${filename} downloaded.`);}
@@ -461,7 +472,7 @@ function loadFeatureScript(src){
 }
 const SCRIPTS_LANDING = ['features/plans.js','features/landing.js'];
 const SCRIPTS_AUTH = ['features/auth.js'];
-const SCRIPTS_DASHBOARD = ['features/auth.js','features/dashboard.js','features/inventory.js','features/sales.js','features/purchases.js','features/contacts.js','features/reports.js','features/assistant.js','features/plans.js','features/settings.js','features/team-access.js'];
+const SCRIPTS_DASHBOARD = ['features/auth.js','features/dashboard.js','features/inventory.js','features/sales.js','features/purchases.js','features/contacts.js','features/reports.js','features/assistant.js','features/plans.js','features/settings.js','features/team-access.js','features/expenses.js','features/trash.js'];
 function ensureScripts(list){ return Promise.all(list.map(loadFeatureScript)); }
 
 async function route(){
@@ -485,6 +496,7 @@ async function route(){
     const pageParam = new URLSearchParams(query).get('page');
     loadSettingsFromBackend();
     loadProductsFromBackend();
+    if (typeof loadExpensesFromBackend === 'function') loadExpensesFromBackend();
     if (typeof syncPlanFromBackend === 'function') await syncPlanFromBackend();
     activePage = pageParam || 'Overview';renderDashboard();
     if (typeof handlePaymentReturn === 'function') handlePaymentReturn();
