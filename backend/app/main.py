@@ -38,6 +38,7 @@ from .email_verification import (
     send_verification_email,
 )
 
+_MIGRATION_ERROR = None
 try:
     # Create database tables
     Base.metadata.create_all(bind=engine)
@@ -137,6 +138,7 @@ try:
 except Exception as _mig_err:
     import logging
     logging.getLogger(__name__).exception("startup migration failed: %s", _mig_err)
+    _MIGRATION_ERROR = str(_mig_err)
 
 # Create FastAPI application
 app = FastAPI(title="StockSetu Inventory Management")
@@ -185,6 +187,19 @@ def home():
         "message": "StockSetu Backend is running!",
         "status": "success"
     }
+
+@app.get("/debug/status")
+def debug_status():
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        db_ok = True
+    except Exception as e:
+        db_ok = False
+        db_err = str(e)
+    else:
+        db_err = None
+    return {"migration_error": _MIGRATION_ERROR, "db_ok": db_ok, "db_error": db_err}
 
 
 # ================= PRODUCTS =================
