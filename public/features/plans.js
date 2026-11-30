@@ -267,6 +267,7 @@ async function syncPlanFromBackend() {
       const p = readPlan();
       const oldTier = p.tier;
       writePlan({ tier: data.tier, billing: 'monthly', status: data.status || 'active' });
+      localStorage.removeItem('stocksetu-plan-before-pending');
       if (oldTier && oldTier !== data.tier && typeof toast === 'function') {
         toast(`Plan updated to ${data.tier.charAt(0).toUpperCase() + data.tier.slice(1)} by server.`);
       }
@@ -285,7 +286,13 @@ async function handlePaymentReturn() {
     const data = await res.json();
     if (data.status === 'paid') {
       await syncPlanFromBackend();
+      localStorage.removeItem('stocksetu-plan-before-pending');
       toast('Payment confirmed. Plan upgraded!');
+    } else {
+      // payment not completed — revert any pending plan change
+      try { const prev = JSON.parse(localStorage.getItem('stocksetu-plan-before-pending') || 'null'); if (prev) writePlan(prev); } catch (_) {}
+      localStorage.removeItem('stocksetu-plan-before-pending');
+      toast('Payment not completed. Plan unchanged.');
     }
     // clean URL without triggering a second route pass
     if (location.hash !== '#/dashboard') location.hash = '#/dashboard';
@@ -347,6 +354,8 @@ async function handlePlanAction(action, button) {
           toast('Razorpay not configured — using manual UPI. Set RAZORPAY_KEY_ID/SECRET in backend .env');
         }
         if (data.provider === 'razorpay' && data.razorpay_order_id) {
+          const previousPlan = readPlan();
+          localStorage.setItem('stocksetu-plan-before-pending', JSON.stringify(previousPlan));
           writePlan({ tier, billing: planBilling, status: 'pending' });
           const loadScript = () => new Promise((resolve, reject) => {
             if (window.Razorpay) { resolve(); return; }
@@ -392,12 +401,15 @@ async function handlePlanAction(action, button) {
                       return;
                     }
                     await syncPlanFromBackend();
+                    localStorage.removeItem('stocksetu-plan-before-pending');
                     toast('Payment successful! Plan upgraded.');
                     renderDashboard();
                     resolve();
                   } catch (e) { toast('Verification error: ' + e.message); reject(e); }
                 },
-                modal: { ondismiss: () => { toast('Payment cancelled'); reject(new Error('dismissed')); } },
+                modal: { ondismiss: () => { 
+                  try { const prev = JSON.parse(localStorage.getItem('stocksetu-plan-before-pending') || 'null'); if (prev) writePlan(prev); localStorage.removeItem('stocksetu-plan-before-pending'); } catch (_) {}
+                  toast('Payment cancelled'); reject(new Error('dismissed')); } },
               });
               rzp.open();
             });
@@ -408,11 +420,13 @@ async function handlePlanAction(action, button) {
           return true;
         }
         if (data.provider === 'phonepe' && data.payment_url) {
+          localStorage.setItem('stocksetu-plan-before-pending', JSON.stringify(readPlan()));
           writePlan({ tier, billing: planBilling, status: 'pending' });
           window.location.href = data.payment_url;
           return true;
         }
         if (data.provider === 'paytm' && data.txn_token) {
+          localStorage.setItem('stocksetu-plan-before-pending', JSON.stringify(readPlan()));
           writePlan({ tier, billing: planBilling, status: 'pending' });
           const form = document.createElement('form');
           form.method = 'POST';
@@ -426,6 +440,7 @@ async function handlePlanAction(action, button) {
           return true;
         }
         // manual UPI flow
+        localStorage.setItem('stocksetu-plan-before-pending', JSON.stringify(readPlan()));
         writePlan({ tier, billing: planBilling, status: 'pending' });
         const qrImg = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(data.upi_uri)}`;
         showModal(`Pay ₹${(data.amount/100).toLocaleString('en-IN')}`, `Upgrade to ${plan.name}`, `<div class="plan-pay-box">
@@ -456,6 +471,7 @@ async function handlePlanAction(action, button) {
               return;
             }
             await syncPlanFromBackend();
+            localStorage.removeItem('stocksetu-plan-before-pending');
             closeModal();
             toast('Payment confirmed. Plan upgraded!');
             renderDashboard();
