@@ -50,7 +50,7 @@ class AssistantLLM(BaseModel):
 
 class BillingCreateOrder(BaseModel):
     tier: str | None = Field(default=None, pattern="^(silver|gold|diamond)$")
-    billing: str = Field(default="monthly", pattern="^(monthly|yearly)$")
+    billing: str = Field(default="monthly", pattern="^(monthly)$")
     amount: int | None = Field(default=None, ge=100)
     currency: str = Field(default="INR")
     receipt: str | None = Field(default=None, max_length=64)
@@ -58,7 +58,7 @@ class BillingCreateOrder(BaseModel):
 
 class BillingDowngrade(BaseModel):
     tier: str = Field(pattern="^(free|silver|gold|diamond)$")
-    billing: str = Field(default="monthly", pattern="^(monthly|yearly)$")
+    billing: str = Field(default="monthly", pattern="^(monthly)$")
 
 
 class BillingConfirmManual(BaseModel):

@@ -10,7 +10,7 @@ const PLAN_LIMITS = {
 const PLAN_CATALOG = [
   {
     id: 'free', name: 'Free', badge: 'Starter',
-    priceMonthly: 0, priceYearly: 0,
+    priceMonthly: 0,
     highlight: false,
     tagline: 'For small shops, at zero cost.',
     features: ['25 products', '30 invoices / month', '20 purchases / month', '1 user', 'Inventory basics', 'In-app reminders', 'StockSathi basic', 'Invoice with StockSetu branding'],
@@ -18,7 +18,7 @@ const PLAN_CATALOG = [
   },
   {
     id: 'silver', name: 'Silver', badge: 'Retail',
-    priceMonthly: 199, priceYearly: 1999,
+    priceMonthly: 199,
     highlight: false,
     tagline: 'For a regular shop — unlimited billing.',
     features: ['250 products', 'Unlimited invoices', 'Unlimited purchases', '2 users', 'CSV export', 'Sales trend + stock health', 'Custom invoice footer', 'StockSathi full (Hindi + English)', 'Low-stock + due reminders'],
@@ -26,14 +26,14 @@ const PLAN_CATALOG = [
   },
   {
     id: 'gold', name: 'Gold', badge: 'Business', highlight: true,
-    priceMonthly: 499, priceYearly: 4999,
+    priceMonthly: 499,
     tagline: 'Growing business — team + advanced reports.',
     features: ['Unlimited products', 'Unlimited invoices', 'Unlimited purchases', '5 users', 'Team roles (Biller, Accountant, Stock Keeper, Viewer)', 'Advanced reports (profit, margin, forecast)', 'Barcode / QR labels', 'Multi-warehouse (2 warehouses)', 'WhatsApp reminders', 'Priority email support', 'No StockSetu branding'],
     matrix: { csv: true, reports: 'advanced', stockSathi: 'full', teamRoles: true, barcode: true, multiWarehouse: true, multiBranch: false, api: false, audit: false, branding: 'none' },
   },
   {
     id: 'diamond', name: 'Diamond', badge: 'Enterprise',
-    priceMonthly: 999, priceYearly: 9999,
+    priceMonthly: 999,
     highlight: false,
     tagline: 'Chain / multi-branch — everything unlimited.',
     features: ['Everything in Gold', 'Unlimited users', 'Multi-branch / multi-location', 'Custom roles & permissions', 'Audit log', 'Scheduled data export / backup', 'White-label invoice + custom domain', 'Dedicated support + onboarding'],
@@ -41,7 +41,7 @@ const PLAN_CATALOG = [
   },
 ];
 
-let planBilling = (localStorage.getItem('stocksetu-plan-billing') || 'monthly');
+let planBilling = 'monthly';
 
 function planStorageKey() { return `stocksetu-plan:${accountId()}`; }
 function readPlan() {
@@ -60,9 +60,7 @@ function currentPlan() {
 }
 function currentPlanId() { return readPlan().tier; }
 function planLimit(key) { return PLAN_LIMITS[currentPlanId()]?.[key] ?? 0; }
-function planPrice(plan, billing) {
-  return billing === 'yearly' ? plan.priceYearly : plan.priceMonthly;
-}
+function planPrice(plan, billing) { return plan.priceMonthly; }
 function invoicesThisMonth() {
   const now = new Date();
   const y = now.getFullYear(), m = now.getMonth();
@@ -172,7 +170,7 @@ function planPage() {
       <p class="plan-tile-tagline">${escapeHTML(pl.tagline)}</p>
       <div class="plan-tile-price">
         <strong>${price === 0 ? 'Free' : '₹' + price.toLocaleString('en-IN')}</strong>
-        ${price > 0 ? `<small>/${billing === 'yearly' ? 'year' : 'month'}</small>` : ''}
+        ${price > 0 ? `<small>/month</small>` : ''}
       </div>
       <ul class="plan-tile-features">${pl.features.map(f => `<li>${icon('check')} ${escapeHTML(f)}</li>`).join('')}</ul>
       ${isCurrent ? `<button class="btn btn-light btn-sm plan-tile-cta" disabled>Current plan</button>` : (() => { const curPrice = planPrice(plan, billing); const tgtPrice = planPrice(pl, billing); return tgtPrice > curPrice ? `<button class="btn btn-sm plan-tile-cta" data-action="select-plan" data-plan="${escapeHTML(pl.id)}">Upgrade ${icon('arrow')}</button>` : (tgtPrice < curPrice ? `<button class="btn btn-light btn-sm plan-tile-cta" data-plan="${escapeHTML(pl.id)}" data-action="select-plan">Downgrade</button>` : `<button class="btn btn-light btn-sm plan-tile-cta" disabled>Same price</button>`); })()}
@@ -198,9 +196,9 @@ function planPage() {
 
   const matrixHtml = `<div class="plan-matrix-wrap"><table class="plan-matrix"><thead><tr><th>Feature</th>${PLAN_CATALOG.map(pl => `<th>${escapeHTML(pl.name)}</th>`).join('')}</tr></thead><tbody>${matrixRows.map(([label, vals]) => `<tr><td>${escapeHTML(label)}</td>${vals.map(v => `<td>${escapeHTML(String(v))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 
-  return `${pageHeader('Plans & billing', 'Choose your plan. Upgrade or downgrade anytime.', `<div class="plan-billing-toggle"><button class="plan-toggle-btn ${billing === 'monthly' ? 'active' : ''}" data-action="toggle-billing" data-billing="monthly">Monthly</button><button class="plan-toggle-btn ${billing === 'yearly' ? 'active' : ''}" data-action="toggle-billing" data-billing="yearly">Yearly <span class="plan-save-badge">Save 17%</span></button></div>`)}
+  return `${pageHeader('Plans & billing', 'Choose your plan. Upgrade or downgrade anytime.', ``)}
     <div class="plan-current-card">
-      <div class="plan-current-left"><i>${icon('spark')}</i><div><b>${escapeHTML(plan.name)} plan</b><small>${plan.priceMonthly === 0 ? 'Free forever' : '₹' + planPrice(plan, billing).toLocaleString('en-IN') + '/' + (billing === 'yearly' ? 'yr' : 'mo')} · ${escapeHTML(p.status)}</small></div></div>
+      <div class="plan-current-left"><i>${icon('spark')}</i><div><b>${escapeHTML(plan.name)} plan</b><small>${plan.priceMonthly === 0 ? 'Free forever' : '₹' + plan.priceMonthly.toLocaleString('en-IN') + '/mo'} · ${escapeHTML(p.status)}</small></div></div>
       <div class="plan-usage">
         ${planUsageBar('Products', products, limits.products)}
         ${planUsageBar('Invoices this month', invoices, limits.invoices)}
@@ -216,7 +214,6 @@ function planPage() {
       <details><summary>Will my data be safe if I cancel?</summary><p>Yes. Your products, sales and purchases stay intact. Only the premium features become locked.</p></details>
       <details><summary>Can multiple staff members use one account?</summary><p>Yes. Silver supports 2 users, Gold 5 users and Diamond unlimited users, with role-based access.</p></details>
       <details><summary>Is there a refund policy?</summary><p>Full refund within 7 days, no questions asked.</p></details>
-      <details><summary>Can I switch between monthly and yearly billing?</summary><p>Yes, anytime. Yearly plans save you about 17% compared to monthly.</p></details>
       <details><summary>Can I downgrade my plan?</summary><p>Yes. You can move to a lower plan anytime from this page. The change applies immediately and your data stays safe.</p></details>
     </div>`;
 }
@@ -238,7 +235,6 @@ function landingPlansSection() {
     </article>`;
   }).join('');
   return `<section class="launch-plans" id="plans"><div class="container"><div class="launch-section-intro reveal"><span class="launch-overline">Simple pricing</span><h2>Pick the plan that fits.<br><em>Upgrade anytime.</em></h2><p>Start free, then upgrade as your business grows. Zero commission on payments.</p></div>
-    <div class="launch-plan-toggle"><button class="launch-plan-toggle-btn ${billing === 'monthly' ? 'active' : ''}" data-action="toggle-billing" data-billing="monthly">Monthly</button><button class="launch-plan-toggle-btn ${billing === 'yearly' ? 'active' : ''}" data-action="toggle-billing" data-billing="yearly">Yearly <span class="launch-plan-save">Save 17%</span></button></div>
     <div class="launch-plan-grid">${cards}</div>
     <div class="launch-plan-foot"><a class="launch-text-link" href="#/register">Create your workspace ${icon('arrow')}</a> · <a class="launch-text-link" href="#capabilities">See all features</a></div>
   </div></section>`;
@@ -251,7 +247,7 @@ function planCardSidebar() {
   const p = readPlan();
   const isTop = plan.id === 'diamond';
   const cta = isTop ? `<span class="plan-card-max">Top plan · all features unlocked</span>` : `<button data-page="Plans">View plans ${icon('arrow')}</button>`;
-  return `<i>${icon('spark')}</i><b>${escapeHTML(plan.name)} plan.</b><p>${plan.priceMonthly === 0 ? 'Free forever.' : '₹' + planPrice(plan, p.billing || 'monthly').toLocaleString('en-IN') + '/' + ((p.billing || 'monthly') === 'yearly' ? 'yr' : 'mo')}.${isTop ? '' : ' Upgrade for more.'}</p>${cta}`;
+  return `<i>${icon('spark')}</i><b>${escapeHTML(plan.name)} plan.</b><p>${plan.priceMonthly === 0 ? 'Free forever.' : '₹' + plan.priceMonthly.toLocaleString('en-IN') + '/mo.'}${isTop ? '' : ' Upgrade for more.'}</p>${cta}`;
 }
 function planAuthExpired(res) {
   if (res && res.status === 401) {
@@ -270,8 +266,7 @@ async function syncPlanFromBackend() {
     if (data && data.tier) {
       const p = readPlan();
       const oldTier = p.tier;
-      writePlan({ tier: data.tier, billing: data.billing || p.billing, status: data.status || 'active' });
-      if (data.billing) { planBilling = data.billing; localStorage.setItem('stocksetu-plan-billing', data.billing); }
+      writePlan({ tier: data.tier, billing: 'monthly', status: data.status || 'active' });
       if (oldTier && oldTier !== data.tier && typeof toast === 'function') {
         toast(`Plan updated to ${data.tier.charAt(0).toUpperCase() + data.tier.slice(1)} by server.`);
       }
@@ -368,7 +363,7 @@ async function handlePlanAction(action, button) {
                 amount: data.amount,
                 currency: 'INR',
                 name: 'StockSetu',
-                description: `${plan.name} plan (${planBilling === 'yearly' ? 'yearly' : 'monthly'})`,
+                description: `${plan.name} plan (monthly)`,
                 order_id: data.razorpay_order_id,
                 prefill: {
                   name: (typeof getUser === 'function' ? getUser() : ''),
@@ -491,7 +486,7 @@ async function handlePlanAction(action, button) {
         return true;
       }
       const data = await res.json();
-      writePlan({ tier: data.tier || tier, billing: data.billing || planBilling, status: 'active' });
+      writePlan({ tier: data.tier || tier, billing: 'monthly', status: 'active' });
       closeModal();
       await syncPlanFromBackend();
       toast(`Plan downgraded to ${target.name}.`);
