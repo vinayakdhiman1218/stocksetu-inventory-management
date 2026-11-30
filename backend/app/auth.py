@@ -1,4 +1,3 @@
-
 import os
 import hashlib
 import secrets
@@ -14,7 +13,6 @@ except ImportError:
 import jwt
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pwdlib import PasswordHash
 from sqlalchemy.orm import Session
 
 from . import models
@@ -34,112 +32,59 @@ if not SECRET_KEY:
 
 ALGORITHM = "HS256"
 ACCESS_TOKEN_TTL_HOURS = int(os.getenv("ACCESS_TOKEN_TTL_HOURS", "168"))
-password_hasher = PasswordHash.recommended()
+
+# Password hashing: prefer argon2 (pwdlib) when available, fall back to PBKDF2.
+try:
+    from pwdlib import PasswordHash
+    _password_hasher = PasswordHash.recommended()
+    _HAS_ARGON2 = True
+except Exception:
+    _password_hasher = None
+    _HAS_ARGON2 = False
+
+_PBKDF2_ITERATIONS = 260000
+
+
+def _pbkdf2_hash(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _PBKDF2_ITERATIONS)
+    return "pbkdf2$" + salt.hex() + "$" + dk.hex()
+
+
+def _pbkdf2_verify(password: str, hashed: str) -> bool:
+    try:
+        _, salt_hex, dk_hex = hashed.split("$", 2)
+        salt = bytes.fromhex(salt_hex)
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _PBKDF2_ITERATIONS)
+        return secrets.compare_digest(dk.hex(), dk_hex)
+    except (ValueError, TypeError):
+        return False
 
 
 def hash_password(password: str) -> str:
-    return password_hasher.hash(password)
+    if _HAS_ARGON2 and _password_hasher is not None:
+        try:
+            return _password_hasher.hash(password)
+        except Exception:
+            pass
+    return _pbkdf2_hash(password)
 
 
 def verify_password(password: str, hashed_password: str) -> bool:
-    try:
-        return password_hasher.verify(password, hashed_password)
-    except (ValueError, TypeError):
+    if not hashed_password:
         return False
+    if hashed_password.startswith("pbkdf2$"):
+        return _pbkdf2_verify(password, hashed_password)
+    # Try argon2 (pwdlib) first
+    if _HAS_ARGON2 and _password_hasher is not None:
+        try:
+            return _password_hasher.verify(password, hashed_password)
+        except Exception:
+            pass
+    return False
 
 
 def create_access_token(user_id: int) -> str:
     expires_at = datetime.now(timezone.utc) + timedelta(hours=ACCESS_TOKEN_TTL_HOURS)
     payload = {"sub": str(user_id), "exp": expires_at}
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
-
-
-def create_refresh_token() -> str:
-    return secrets.token_urlsafe(48)
-
-
-def hash_refresh_token(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
-# JWT Token Verification
-security = HTTPBearer(auto_error=False)
-
-def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(security),
-    db: Session = Depends(get_db)
-):
-    try:
-        if credentials is None:
-            raise HTTPException(status_code=401, detail="Please log in to continue")
-
-        token = credentials.credentials
-
-        payload = jwt.decode(
-            token,
-            SECRET_KEY,
-            algorithms=[ALGORITHM]
-        )
-
-        user_id = int(payload["sub"])
-
-    except (jwt.PyJWTError, ValueError, KeyError, TypeError):
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid or expired token"
-        )
-
-    user = db.query(models.User).filter(
-        models.User.id == user_id
-    ).first()
-
-    if user is None:
-        raise HTTPException(status_code=401, detail="User not found")
-    if not user.email_verified:
-        raise HTTPException(status_code=403, detail="Please verify your email before using StockSetu.")
-
-    return user
-    
-def verify_google_credential(credential: str) -> dict:
-    """Verify the Google ID token signature, expiry, issuer and configured audience."""
-    if not GOOGLE_CLIENT_ID:
-        raise HTTPException(
-            status_code=503,
-            detail="Google sign-in is not configured on the server.",
-        )
-
-    try:
-        from google.auth.exceptions import GoogleAuthError
-        from google.auth.transport import requests as google_requests
-        from google.oauth2 import id_token
-    except ImportError:
-        raise HTTPException(
-            status_code=503,
-            detail="Google sign-in dependencies are not installed on the server.",
-        )
-
-    try:
-        claims = id_token.verify_oauth2_token(
-            credential,
-            google_requests.Request(),
-            GOOGLE_CLIENT_ID,
-            clock_skew_in_seconds=10,
-        )
-    except ValueError:
-        raise HTTPException(
-            status_code=401,
-            detail="Google sign-in could not be verified. Please try again.",
-        )
-    except GoogleAuthError:
-        raise HTTPException(
-            status_code=503,
-            detail="Could not reach Google to verify your sign-in. Please try again.",
-        )
-
-    if not claims.get("email") or not claims.get("email_verified") or not claims.get("sub"):
-        raise HTTPException(
-            status_code=401,
-            detail="Google did not return a verified account identity.",
-        )
-
-    return claims
-    

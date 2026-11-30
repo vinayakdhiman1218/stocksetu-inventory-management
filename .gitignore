@@ -42,3 +42,4 @@ remotion-theme*
 
 # Generated voiceover
 remotion-video/public/assets/voiceover.wav
+.vercel
