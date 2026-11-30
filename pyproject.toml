@@ -16,4 +16,4 @@ dependencies = [
 entrypoint = "main:app"
 
 [tool.vercel.scripts]
-build = "mkdir -p public/features && cp index.html styles.css app.js public/ && cp features/*.js public/features/"
+build = "python build_frontend.py"
