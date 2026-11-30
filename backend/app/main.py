@@ -121,6 +121,11 @@ try:
             Base.metadata.create_all(bind=engine, tables=[models.TeamMember.__table__, models.AuditLog.__table__, models.RefreshToken.__table__, models.Expense.__table__])
         except Exception:
             pass
+        # Ensure Expense table exists even if the above create_all failed.
+        try:
+            Base.metadata.create_all(bind=engine, tables=[models.Expense.__table__])
+        except Exception:
+            pass
 
         # Repair legacy rows: stock and reorder levels can never be negative.
         try:
@@ -410,6 +415,10 @@ def restore_purchase(purchase_id: int, db: Session = Depends(get_db), current_us
 
 @app.post("/expenses")
 def add_expense(payload: schemas.ExpenseCreate, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    try:
+        Base.metadata.create_all(bind=db.get_bind(), tables=[models.Expense.__table__])
+    except Exception:
+        pass
     exp = models.Expense(user_id=current_user.id, date=payload.date or datetime.now(timezone.utc), category=payload.category or "General", amount=payload.amount, itc=payload.itc or 0, note=payload.note or "", created_at=datetime.now(timezone.utc))
     db.add(exp); db.commit(); db.refresh(exp)
     return {"id": exp.id, "message": "Expense added"}
@@ -417,6 +426,10 @@ def add_expense(payload: schemas.ExpenseCreate, db: Session = Depends(get_db), c
 
 @app.get("/expenses")
 def get_expenses(db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    try:
+        Base.metadata.create_all(bind=db.get_bind(), tables=[models.Expense.__table__])
+    except Exception:
+        pass
     return db.query(models.Expense).filter(models.Expense.user_id == current_user.id).order_by(models.Expense.id.desc()).all()
 
 
