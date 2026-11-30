@@ -40,11 +40,23 @@ from .email_verification import (
 
 _MIGRATION_ERROR = None
 try:
-    # Create database tables
+    # Create database tables (idempotent)
     Base.metadata.create_all(bind=engine)
-    # Add product fields to existing local SQLite / hosted databases without deleting rows.
+
+    # Helper to add a column if missing (Postgres/SQLite safe)
+    def _add_col(conn, table, column, definition):
+        try:
+            cols = {c["name"] for c in inspect(engine).get_columns(table)}
+        except Exception:
+            cols = set()
+        if column not in cols:
+            try:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}"))
+            except Exception:
+                pass
+
     with engine.begin() as connection:
-        product_columns = {column["name"] for column in inspect(engine).get_columns("products")}
+        # Product columns
         for column_name, definition in (
             ("sku", "VARCHAR(60) NOT NULL DEFAULT ''"),
             ("unit", "VARCHAR(30) NOT NULL DEFAULT 'pieces'"),
@@ -52,83 +64,61 @@ try:
             ("user_id", "INTEGER REFERENCES users(id)"),
             ("wholesale_price", "FLOAT"),
             ("custom_fields", "VARCHAR(2000) DEFAULT '{}'"),
+            ("min_stock", "INTEGER DEFAULT 5"),
         ):
-            if column_name not in product_columns:
-                connection.execute(text(f"ALTER TABLE products ADD COLUMN {column_name} {definition}"))
-        for table_name in ("suppliers", "purchases", "sales", "products"):
-            columns = {column["name"] for column in inspect(engine).get_columns(table_name)}
-            if "user_id" not in columns and table_name != "products":
-                connection.execute(text(f"ALTER TABLE {table_name} ADD COLUMN user_id INTEGER REFERENCES users(id)"))
-            if "created_at" not in columns:
-                connection.execute(text(f"ALTER TABLE {table_name} ADD COLUMN created_at TIMESTAMP WITH TIME ZONE"))
-            if table_name in ("sales", "purchases") and "deleted_at" not in columns:
-                connection.execute(text(f"ALTER TABLE {table_name} ADD COLUMN deleted_at TIMESTAMP WITH TIME ZONE"))
-            if table_name == "sales" and "tcs" not in columns:
-                connection.execute(text("ALTER TABLE sales ADD COLUMN tcs FLOAT"))
-            if table_name == "sales" and "tds" not in columns:
-                connection.execute(text("ALTER TABLE sales ADD COLUMN tds FLOAT"))
-            if table_name == "sales" and "unit_price" not in columns:
-                connection.execute(text("ALTER TABLE sales ADD COLUMN unit_price FLOAT"))
-            connection.execute(text(f"CREATE INDEX IF NOT EXISTS ix_{table_name}_user_id ON {table_name} (user_id)"))
-        connection.execute(text("CREATE INDEX IF NOT EXISTS ix_products_user_id ON products (user_id)"))
-        # Add unit_price column to sales if missing.
-        try:
-            sale_columns = {column["name"] for column in inspect(engine).get_columns("sales")}
-            if "unit_price" not in sale_columns:
-                connection.execute(text("ALTER TABLE sales ADD COLUMN unit_price FLOAT"))
-        except Exception:
-            pass
-        user_columns = {column["name"] for column in inspect(engine).get_columns("users")}
+            _add_col(connection, "products", column_name, definition)
+
+        # User columns
         for column_name, definition in (
             ("google_sub", "VARCHAR(255)"),
             ("apple_sub", "VARCHAR(255)"),
-            # Preserve login access for accounts created before email verification existed.
             ("email_verified", "BOOLEAN NOT NULL DEFAULT TRUE"),
             ("email_verification_token_hash", "VARCHAR(64)"),
             ("email_verification_expires_at", "TIMESTAMP WITH TIME ZONE"),
             ("email_verification_sent_at", "TIMESTAMP WITH TIME ZONE"),
+            ("password_reset_token_hash", "VARCHAR(64)"),
+            ("password_reset_expires_at", "TIMESTAMP WITH TIME ZONE"),
         ):
-            if column_name not in user_columns:
-                connection.execute(text(f"ALTER TABLE users ADD COLUMN {column_name} {definition}"))
-        connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google_sub ON users (google_sub)"))
-        connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_apple_sub ON users (apple_sub)"))
-        connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email_verification_token_hash ON users (email_verification_token_hash)"))
-        # Billing tables migration for existing deployments.
+            _add_col(connection, "users", column_name, definition)
+
+        # Sales columns
+        for column_name, definition in (
+            ("user_id", "INTEGER REFERENCES users(id)"),
+            ("unit_price", "FLOAT"),
+            ("tcs", "FLOAT DEFAULT 0"),
+            ("tds", "FLOAT DEFAULT 0"),
+            ("created_at", "TIMESTAMP WITH TIME ZONE"),
+            ("deleted_at", "TIMESTAMP WITH TIME ZONE"),
+        ):
+            _add_col(connection, "sales", column_name, definition)
+
+        # Purchases columns
+        for column_name, definition in (
+            ("user_id", "INTEGER REFERENCES users(id)"),
+            ("created_at", "TIMESTAMP WITH TIME ZONE"),
+            ("deleted_at", "TIMESTAMP WITH TIME ZONE"),
+        ):
+            _add_col(connection, "purchases", column_name, definition)
+
+        # Suppliers columns
+        for column_name, definition in (
+            ("user_id", "INTEGER REFERENCES users(id)"),
+        ):
+            _add_col(connection, "suppliers", column_name, definition)
+
+        # Billing tables
         try:
-            payment_order_columns = {column["name"] for column in inspect(engine).get_columns("payment_orders")}
-            if "provider_order_id" not in payment_order_columns:
-                connection.execute(text("ALTER TABLE payment_orders ADD COLUMN provider_order_id VARCHAR(120)"))
-            connection.execute(text("CREATE INDEX IF NOT EXISTS ix_payment_orders_provider_order_id ON payment_orders (provider_order_id)"))
+            _add_col(connection, "payment_orders", "provider_order_id", "VARCHAR(120)")
         except Exception:
             pass
-        try:
-            subscription_columns = {column["name"] for column in inspect(engine).get_columns("subscriptions")}
-        except Exception:
-            subscription_columns = set()
-        # (no new subscription columns needed)
-        # Password reset columns.
-        try:
-            user_columns = {column["name"] for column in inspect(engine).get_columns("users")}
-            for column_name, definition in (
-                ("password_reset_token_hash", "VARCHAR(64)"),
-                ("password_reset_expires_at", "TIMESTAMP WITH TIME ZONE"),
-            ):
-                if column_name not in user_columns:
-                    connection.execute(text(f"ALTER TABLE users ADD COLUMN {column_name} {definition}"))
-        except Exception:
-            pass
-        # Team members + audit logs + refresh tokens.
-        try:
-            Base.metadata.create_all(bind=engine, tables=[models.TeamMember.__table__, models.AuditLog.__table__, models.RefreshToken.__table__, models.Expense.__table__])
-        except Exception:
-            pass
-        # Ensure Expense table exists even if the above create_all failed.
+
+        # Ensure Expense table exists
         try:
             Base.metadata.create_all(bind=engine, tables=[models.Expense.__table__])
         except Exception:
             pass
 
-        # Repair legacy rows: stock and reorder levels can never be negative.
+        # Repair legacy rows
         try:
             connection.execute(text("UPDATE products SET quantity = 0 WHERE quantity < 0"))
             connection.execute(text("UPDATE products SET min_stock = 0 WHERE min_stock < 0"))
