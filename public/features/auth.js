@@ -98,6 +98,8 @@ async function setupGoogleSignIn(flow) {
   const section = document.querySelector(`#google-login-${flow}`);
   const button = document.querySelector(`#google-button-${flow}`);
   if (!section || !button) return;
+  section.hidden = false;
+  button.innerHTML = '<button class="google-signin-fallback" type="button" disabled aria-disabled="true"><span class="google-g-mark" aria-hidden="true">G</span> Loading Google sign-in…</button>';
   try {
     const [config] = await Promise.all([
       loadGoogleClientConfig(),
@@ -105,6 +107,7 @@ async function setupGoogleSignIn(flow) {
     ]);
     if (!config.client_id) {
       const errorBox = document.querySelector(`#${flow === 'register' ? 'register-error' : 'login-error'}`);
+      button.innerHTML = '<button class="google-signin-fallback" type="button" disabled aria-disabled="true"><span class="google-g-mark" aria-hidden="true">G</span> Google sign-in unavailable</button>';
       if (errorBox) {
         errorBox.textContent = 'Google sign-in is not configured on this server.';
         errorBox.hidden = false;
@@ -128,6 +131,7 @@ async function setupGoogleSignIn(flow) {
       itp_support: true,
     });
     section.hidden = false;
+    button.innerHTML = '';
     window.google.accounts.id.renderButton(button, {
       type: 'standard',
       theme: 'outline',
@@ -138,6 +142,7 @@ async function setupGoogleSignIn(flow) {
     });
   } catch (error) {
     const errorBox = document.querySelector(`#${flow === 'register' ? 'register-error' : 'login-error'}`);
+    button.innerHTML = '<button class="google-signin-fallback" type="button" disabled aria-disabled="true"><span class="google-g-mark" aria-hidden="true">G</span> Google sign-in unavailable</button>';
     if (errorBox) {
       errorBox.textContent = error.message || 'Google sign-in could not be loaded.';
       errorBox.hidden = false;

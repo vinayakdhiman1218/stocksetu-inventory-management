@@ -559,6 +559,8 @@ html[data-theme="dark"] .danger-link { color: #ff9b91; }
 .social-login[hidden]{display:none}
 .google-signin{display:flex;justify-content:center;min-height:44px;width:100%;overflow:hidden}
 .google-signin iframe{max-width:100%}
+.google-signin-fallback{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:48px;border:1px solid var(--line);border-radius:12px;background:var(--paper);color:var(--muted);font:inherit;font-size:14px;font-weight:650;cursor:not-allowed}
+.google-g-mark{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:conic-gradient(from -45deg,#4285f4 0 25%,#34a853 0 50%,#fbbc05 0 75%,#ea4335 0);color:#fff;font-size:12px;font-weight:800}
 .provider-login[hidden]{display:none}
 .apple-signin{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:48px;border:1px solid #111;border-radius:8px;background:#050505;color:white;font-size:14px;font-weight:600;cursor:pointer}
 .apple-signin span{font-size:19px;line-height:1}
@@ -566,6 +568,7 @@ html[data-theme="dark"] .danger-link { color: #ff9b91; }
 .provider-status{display:block;margin:8px 0;color:var(--muted);font-size:10px;line-height:1.45;text-align:center}
 .brand-signin-pending{width:100%;min-height:40px;margin-top:8px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--muted);font-size:11px;font-weight:600}
 html[data-theme="dark"] .apple-signin{border-color:#555;background:#f5f5f5;color:#111}
+html[data-theme="dark"] .google-signin-fallback{background:#27332b;border-color:#46574b;color:#b8c5bc}
 
 .login-resend{display:block;margin:-5px 0 12px;font-size:11px}.register-success .text-btn{width:max-content;text-align:left}
 
