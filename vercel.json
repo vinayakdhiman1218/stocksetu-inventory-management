@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "builds": [
+    { "src": "main.py", "use": "@vercel/python" },
+    { "src": "public/**", "use": "@vercel/static" }
+  ],
+  "routes": [
+    { "src": "/auth/google/config", "dest": "main.py" },
+    { "src": "/auth/google", "dest": "main.py" },
+    { "src": "/auth/(.*)", "dest": "main.py" },
+    { "src": "/products(.*)", "dest": "main.py" },
+    { "src": "/sales(.*)", "dest": "main.py" },
+    { "src": "/purchases(.*)", "dest": "main.py" },
+    { "src": "/expenses(.*)", "dest": "main.py" },
+    { "src": "/billing(.*)", "dest": "main.py" },
+    { "src": "/settings(.*)", "dest": "main.py" },
+    { "src": "/api/(.*)", "dest": "main.py" },
+    { "src": "/debug/(.*)", "dest": "main.py" },
+    { "src": "/assistant/(.*)", "dest": "main.py" },
+    { "src": "/suppliers(.*)", "dest": "main.py" },
+    { "src": "/customers(.*)", "dest": "main.py" },
+    { "src": "/audit/(.*)", "dest": "main.py" },
+    { "src": "/whatsapp/(.*)", "dest": "main.py" },
+    { "src": "/team/(.*)", "dest": "main.py" },
+    { "src": "/(.*)", "dest": "public/$1" }
+  ]
+}
