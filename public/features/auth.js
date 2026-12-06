@@ -2,6 +2,16 @@
 let googleIdentityScriptPromise;
 let googleClientConfigPromise;
 
+function withTimeout(promise, milliseconds, message) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), milliseconds);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 function loadGoogleIdentityScript() {
   if (window.google?.accounts?.id) return Promise.resolve();
   if (!googleIdentityScriptPromise) {
@@ -102,8 +112,8 @@ async function setupGoogleSignIn(flow) {
   button.innerHTML = '<button class="google-signin-fallback" type="button" disabled aria-disabled="true"><span class="google-g-mark" aria-hidden="true">G</span> Loading Google sign-in…</button>';
   try {
     const [config] = await Promise.all([
-      loadGoogleClientConfig(),
-      loadGoogleIdentityScript(),
+      withTimeout(loadGoogleClientConfig(), 8000, 'Google sign-in configuration timed out. Please refresh and try again.'),
+      withTimeout(loadGoogleIdentityScript(), 8000, 'Google sign-in script timed out. Please refresh and try again.'),
     ]);
     if (!config.client_id) {
       const errorBox = document.querySelector(`#${flow === 'register' ? 'register-error' : 'login-error'}`);
