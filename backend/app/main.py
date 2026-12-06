@@ -40,8 +40,12 @@ from .email_verification import (
 
 _MIGRATION_ERROR = None
 try:
-    # Create database tables (idempotent)
-    Base.metadata.create_all(bind=engine)
+    # Create database tables (idempotent) — do not let a slow/unreachable DB
+    # block the function startup; endpoints that don't need the DB still work.
+    try:
+        Base.metadata.create_all(bind=engine)
+    except Exception:
+        pass
 
     # Helper to add a column if missing (Postgres/SQLite safe)
     def _add_col(conn, table, column, definition):
