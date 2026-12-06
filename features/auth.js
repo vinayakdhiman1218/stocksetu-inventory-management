@@ -33,11 +33,15 @@ function loadGoogleIdentityScript() {
 
 function loadGoogleClientConfig() {
   if (!googleClientConfigPromise) {
-    googleClientConfigPromise = fetch(`${API_BASE_URL}/auth/google/config`)
-      .then(response => {
-        if (!response.ok) throw new Error('Google sign-in configuration could not be loaded.');
-        return response.json();
-      })
+    googleClientConfigPromise = withTimeout(
+      fetch(`${API_BASE_URL}/auth/google/config`)
+        .then(response => {
+          if (!response.ok) throw new Error('Google sign-in configuration could not be loaded.');
+          return response.json();
+        }),
+      8000,
+      'Google sign-in configuration could not be loaded (server timeout).'
+    )
       .catch(error => {
         googleClientConfigPromise = null;
         throw error;
