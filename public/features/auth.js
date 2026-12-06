@@ -103,8 +103,22 @@ async function setupGoogleSignIn(flow) {
       loadGoogleClientConfig(),
       loadGoogleIdentityScript(),
     ]);
-    if (!config.client_id) return;
-    if (!section.isConnected || !window.google?.accounts?.id) return;
+    if (!config.client_id) {
+      const errorBox = document.querySelector(`#${flow === 'register' ? 'register-error' : 'login-error'}`);
+      if (errorBox) {
+        errorBox.textContent = 'Google sign-in is not configured on this server.';
+        errorBox.hidden = false;
+      }
+      return;
+    }
+    if (!section.isConnected || !window.google?.accounts?.id) {
+      const errorBox = document.querySelector(`#${flow === 'register' ? 'register-error' : 'login-error'}`);
+      if (errorBox) {
+        errorBox.textContent = 'Google sign-in could not be initialized.';
+        errorBox.hidden = false;
+      }
+      return;
+    }
 
     window.stockSetuGoogleFlow = flow;
     window.google.accounts.id.initialize({
