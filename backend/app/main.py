@@ -50,6 +50,10 @@ def _ensure_schema() -> None:
     unreachable the module never finished importing, so every request to the
     function hung with no response and no log. Importing the app must never
     perform network I/O.
+
+    The migration is written to use one metadata query per table: on a remote
+    Postgres every round trip costs real time, and the first request after a
+    cold start pays for all of them.
     """
     global _SCHEMA_READY, _MIGRATION_ERROR
     if _SCHEMA_READY:
@@ -59,21 +63,8 @@ def _ensure_schema() -> None:
     try:
         Base.metadata.create_all(bind=engine)
 
-        # Helper to add a column if missing (Postgres/SQLite safe)
-        def _add_col(conn, table, column, definition):
-            try:
-                cols = {c["name"] for c in inspect(conn).get_columns(table)}
-            except Exception:
-                cols = set()
-            if column not in cols:
-                try:
-                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}"))
-                except Exception:
-                    pass
-
-        with engine.begin() as connection:
-            # Product columns
-            for column_name, definition in (
+        expected_columns = {
+            "products": (
                 ("sku", "VARCHAR(60) NOT NULL DEFAULT ''"),
                 ("unit", "VARCHAR(30) NOT NULL DEFAULT 'pieces'"),
                 ("supplier", "VARCHAR(160) NOT NULL DEFAULT ''"),
@@ -81,11 +72,8 @@ def _ensure_schema() -> None:
                 ("wholesale_price", "FLOAT"),
                 ("custom_fields", "VARCHAR(2000) DEFAULT '{}'"),
                 ("min_stock", "INTEGER DEFAULT 5"),
-            ):
-                _add_col(connection, "products", column_name, definition)
-
-            # User columns
-            for column_name, definition in (
+            ),
+            "users": (
                 ("google_sub", "VARCHAR(255)"),
                 ("apple_sub", "VARCHAR(255)"),
                 ("email_verified", "BOOLEAN NOT NULL DEFAULT TRUE"),
@@ -94,45 +82,45 @@ def _ensure_schema() -> None:
                 ("email_verification_sent_at", "TIMESTAMP WITH TIME ZONE"),
                 ("password_reset_token_hash", "VARCHAR(64)"),
                 ("password_reset_expires_at", "TIMESTAMP WITH TIME ZONE"),
-            ):
-                _add_col(connection, "users", column_name, definition)
-
-            # Sales columns
-            for column_name, definition in (
+            ),
+            "sales": (
                 ("user_id", "INTEGER REFERENCES users(id)"),
                 ("unit_price", "FLOAT"),
                 ("tcs", "FLOAT DEFAULT 0"),
                 ("tds", "FLOAT DEFAULT 0"),
                 ("created_at", "TIMESTAMP WITH TIME ZONE"),
                 ("deleted_at", "TIMESTAMP WITH TIME ZONE"),
-            ):
-                _add_col(connection, "sales", column_name, definition)
-
-            # Purchases columns
-            for column_name, definition in (
+            ),
+            "purchases": (
                 ("user_id", "INTEGER REFERENCES users(id)"),
                 ("created_at", "TIMESTAMP WITH TIME ZONE"),
                 ("deleted_at", "TIMESTAMP WITH TIME ZONE"),
-            ):
-                _add_col(connection, "purchases", column_name, definition)
-
-            # Suppliers columns
-            for column_name, definition in (
+            ),
+            "suppliers": (
                 ("user_id", "INTEGER REFERENCES users(id)"),
-            ):
-                _add_col(connection, "suppliers", column_name, definition)
+            ),
+            "payment_orders": (
+                ("provider_order_id", "VARCHAR(120)"),
+            ),
+        }
 
-            # Billing tables
-            try:
-                _add_col(connection, "payment_orders", "provider_order_id", "VARCHAR(120)")
-            except Exception:
-                pass
-
-            # Ensure the Expense table exists
-            try:
-                Base.metadata.create_all(bind=engine, tables=[models.Expense.__table__])
-            except Exception:
-                pass
+        with engine.begin() as connection:
+            for table, columns in expected_columns.items():
+                try:
+                    existing = {c["name"] for c in inspect(connection).get_columns(table)}
+                except Exception:
+                    # Table does not exist (or cannot be inspected); create_all
+                    # above is the authority for new tables.
+                    continue
+                for column_name, definition in columns:
+                    if column_name in existing:
+                        continue
+                    try:
+                        connection.execute(
+                            text(f"ALTER TABLE {table} ADD COLUMN {column_name} {definition}")
+                        )
+                    except Exception:
+                        pass
 
             # Repair legacy rows
             try:
@@ -141,6 +129,12 @@ def _ensure_schema() -> None:
                 connection.execute(text("UPDATE products SET min_stock = 0 WHERE min_stock < 0"))
             except Exception:
                 pass
+
+        # Ensure the Expense table exists
+        try:
+            Base.metadata.create_all(bind=engine, tables=[models.Expense.__table__])
+        except Exception:
+            pass
 
     except Exception as _mig_err:
         logging.getLogger(__name__).exception("schema setup failed: %s", _mig_err)
