@@ -9,6 +9,8 @@ dependencies = [
   "pwdlib[argon2]==0.3.1",
   "psycopg[binary]>=3.2,<4",
   "google-auth[requests]>=2.30,<3",
+  "paytmchecksum>=1.7",
+  "pycryptodome>=3.20",
   "python-dotenv>=1.0,<2",
 ]
 

@@ -1,4 +1,4 @@
-
+import logging
 import os
 from pathlib import Path
 
@@ -37,7 +37,28 @@ SessionLocal = sessionmaker(
 
 Base = declarative_base()
 
+
+# The migration runs lazily on the first query so that importing the app never
+# performs network I/O (an unreachable database used to block startup forever
+# in the serverless runtime).
+_schema_initializer = None
+_schema_ready = False
+
+
+def set_schema_initializer(initializer):
+    global _schema_initializer
+    _schema_initializer = initializer
+
+
 def get_db():
+    global _schema_ready
+    if not _schema_ready:
+        _schema_ready = True
+        if _schema_initializer is not None:
+            try:
+                _schema_initializer()
+            except Exception:
+                logging.getLogger(__name__).exception("schema initialization failed")
     db = SessionLocal()
     try:
         yield db

@@ -1,4 +1,5 @@
 
+import logging
 import os
 import secrets
 import json
@@ -18,7 +19,7 @@ from sqlalchemy import func, inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .database import Base, engine, get_db
+from .database import Base, engine, get_db, set_schema_initializer
 from . import models, schemas
 from .analyzer import analyze_product, ask as assistant_ask, converse as assistant_converse, OWNER_DEFAULT
 from .auth import (
@@ -39,113 +40,117 @@ from .email_verification import (
 )
 
 _MIGRATION_ERROR = None
-try:
-    # Create database tables (idempotent) — do not let a slow/unreachable DB
-    # block the function startup; endpoints that don't need the DB still work.
+_SCHEMA_READY = False
+
+
+def _ensure_schema() -> None:
+    """Create/upgrade the schema on the first query that actually needs the DB.
+
+    This used to run at import time. Whenever the database was slow or
+    unreachable the module never finished importing, so every request to the
+    function hung with no response and no log. Importing the app must never
+    perform network I/O.
+    """
+    global _SCHEMA_READY, _MIGRATION_ERROR
+    if _SCHEMA_READY:
+        return
+    # Set first: a broken database must not retry on every single request.
+    _SCHEMA_READY = True
     try:
         Base.metadata.create_all(bind=engine)
-    except Exception:
-        pass
 
-    # Helper to add a column if missing (Postgres/SQLite safe)
-    def _add_col(conn, table, column, definition):
-        try:
-            cols = {c["name"] for c in inspect(engine).get_columns(table)}
-        except Exception:
-            cols = set()
-        if column not in cols:
+        # Helper to add a column if missing (Postgres/SQLite safe)
+        def _add_col(conn, table, column, definition):
             try:
-                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}"))
+                cols = {c["name"] for c in inspect(conn).get_columns(table)}
+            except Exception:
+                cols = set()
+            if column not in cols:
+                try:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}"))
+                except Exception:
+                    pass
+
+        with engine.begin() as connection:
+            # Product columns
+            for column_name, definition in (
+                ("sku", "VARCHAR(60) NOT NULL DEFAULT ''"),
+                ("unit", "VARCHAR(30) NOT NULL DEFAULT 'pieces'"),
+                ("supplier", "VARCHAR(160) NOT NULL DEFAULT ''"),
+                ("user_id", "INTEGER REFERENCES users(id)"),
+                ("wholesale_price", "FLOAT"),
+                ("custom_fields", "VARCHAR(2000) DEFAULT '{}'"),
+                ("min_stock", "INTEGER DEFAULT 5"),
+            ):
+                _add_col(connection, "products", column_name, definition)
+
+            # User columns
+            for column_name, definition in (
+                ("google_sub", "VARCHAR(255)"),
+                ("apple_sub", "VARCHAR(255)"),
+                ("email_verified", "BOOLEAN NOT NULL DEFAULT TRUE"),
+                ("email_verification_token_hash", "VARCHAR(64)"),
+                ("email_verification_expires_at", "TIMESTAMP WITH TIME ZONE"),
+                ("email_verification_sent_at", "TIMESTAMP WITH TIME ZONE"),
+                ("password_reset_token_hash", "VARCHAR(64)"),
+                ("password_reset_expires_at", "TIMESTAMP WITH TIME ZONE"),
+            ):
+                _add_col(connection, "users", column_name, definition)
+
+            # Sales columns
+            for column_name, definition in (
+                ("user_id", "INTEGER REFERENCES users(id)"),
+                ("unit_price", "FLOAT"),
+                ("tcs", "FLOAT DEFAULT 0"),
+                ("tds", "FLOAT DEFAULT 0"),
+                ("created_at", "TIMESTAMP WITH TIME ZONE"),
+                ("deleted_at", "TIMESTAMP WITH TIME ZONE"),
+            ):
+                _add_col(connection, "sales", column_name, definition)
+
+            # Purchases columns
+            for column_name, definition in (
+                ("user_id", "INTEGER REFERENCES users(id)"),
+                ("created_at", "TIMESTAMP WITH TIME ZONE"),
+                ("deleted_at", "TIMESTAMP WITH TIME ZONE"),
+            ):
+                _add_col(connection, "purchases", column_name, definition)
+
+            # Suppliers columns
+            for column_name, definition in (
+                ("user_id", "INTEGER REFERENCES users(id)"),
+            ):
+                _add_col(connection, "suppliers", column_name, definition)
+
+            # Billing tables
+            try:
+                _add_col(connection, "payment_orders", "provider_order_id", "VARCHAR(120)")
             except Exception:
                 pass
 
-    with engine.begin() as connection:
-        # Product columns
-        for column_name, definition in (
-            ("sku", "VARCHAR(60) NOT NULL DEFAULT ''"),
-            ("unit", "VARCHAR(30) NOT NULL DEFAULT 'pieces'"),
-            ("supplier", "VARCHAR(160) NOT NULL DEFAULT ''"),
-            ("user_id", "INTEGER REFERENCES users(id)"),
-            ("wholesale_price", "FLOAT"),
-            ("custom_fields", "VARCHAR(2000) DEFAULT '{}'"),
-            ("min_stock", "INTEGER DEFAULT 5"),
-        ):
-            _add_col(connection, "products", column_name, definition)
+            # Ensure the Expense table exists
+            try:
+                Base.metadata.create_all(bind=engine, tables=[models.Expense.__table__])
+            except Exception:
+                pass
 
-        # User columns
-        for column_name, definition in (
-            ("google_sub", "VARCHAR(255)"),
-            ("apple_sub", "VARCHAR(255)"),
-            ("email_verified", "BOOLEAN NOT NULL DEFAULT TRUE"),
-            ("email_verification_token_hash", "VARCHAR(64)"),
-            ("email_verification_expires_at", "TIMESTAMP WITH TIME ZONE"),
-            ("email_verification_sent_at", "TIMESTAMP WITH TIME ZONE"),
-            ("password_reset_token_hash", "VARCHAR(64)"),
-            ("password_reset_expires_at", "TIMESTAMP WITH TIME ZONE"),
-        ):
-            _add_col(connection, "users", column_name, definition)
+            # Repair legacy rows
+            try:
+                connection.execute(text("UPDATE users SET email_verified = TRUE WHERE email_verified = FALSE"))
+                connection.execute(text("UPDATE products SET quantity = 0 WHERE quantity < 0"))
+                connection.execute(text("UPDATE products SET min_stock = 0 WHERE min_stock < 0"))
+            except Exception:
+                pass
 
-        # Sales columns
-        for column_name, definition in (
-            ("user_id", "INTEGER REFERENCES users(id)"),
-            ("unit_price", "FLOAT"),
-            ("tcs", "FLOAT DEFAULT 0"),
-            ("tds", "FLOAT DEFAULT 0"),
-            ("created_at", "TIMESTAMP WITH TIME ZONE"),
-            ("deleted_at", "TIMESTAMP WITH TIME ZONE"),
-        ):
-            _add_col(connection, "sales", column_name, definition)
+    except Exception as _mig_err:
+        logging.getLogger(__name__).exception("schema setup failed: %s", _mig_err)
+        _MIGRATION_ERROR = str(_mig_err)
 
-        # Purchases columns
-        for column_name, definition in (
-            ("user_id", "INTEGER REFERENCES users(id)"),
-            ("created_at", "TIMESTAMP WITH TIME ZONE"),
-            ("deleted_at", "TIMESTAMP WITH TIME ZONE"),
-        ):
-            _add_col(connection, "purchases", column_name, definition)
 
-        # Suppliers columns
-        for column_name, definition in (
-            ("user_id", "INTEGER REFERENCES users(id)"),
-        ):
-            _add_col(connection, "suppliers", column_name, definition)
-
-        # Billing tables
-        try:
-            _add_col(connection, "payment_orders", "provider_order_id", "VARCHAR(120)")
-        except Exception:
-            pass
-
-        # Ensure Expense table exists
-        try:
-            Base.metadata.create_all(bind=engine, tables=[models.Expense.__table__])
-        except Exception:
-            pass
-
-        # Repair legacy rows
-        try:
-            connection.execute(text("UPDATE products SET quantity = 0 WHERE quantity < 0"))
-            connection.execute(text("UPDATE products SET min_stock = 0 WHERE min_stock < 0"))
-        except Exception:
-            pass
-
-except Exception as _mig_err:
-    import logging
-    logging.getLogger(__name__).exception("startup migration failed: %s", _mig_err)
-    _MIGRATION_ERROR = str(_mig_err)
+set_schema_initializer(_ensure_schema)
 
 # Create FastAPI application
 app = FastAPI(title="StockSetu Inventory Management")
-
-# Security headers
-@app.middleware("http")
-async def security_headers(request: Request, call_next):
-    response = await call_next(request)
-    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "DENY")
-    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
-    return response
 
 # Security headers
 @app.middleware("http")
@@ -175,12 +180,17 @@ app.add_middleware(
 # ================= HOME =================
 
 # Public API - No JWT required
-@app.get("/")
-def home():
+@app.get("/healthz")
+def healthz():
     return {
         "message": "StockSetu Backend is running!",
         "status": "success"
     }
+
+
+@app.get("/api/health")
+def api_health():
+    return {"status": "success"}
 
 @app.get("/debug/status")
 def debug_status():
@@ -771,70 +781,43 @@ def register_user(
         func.lower(models.User.email) == normalized_email
     ).first()
 
-    if existing_user and existing_user.email_verified:
+    if existing_user is not None:
         raise HTTPException(
             status_code=409,
-            detail="An account with this email already exists. Log in instead."
+            detail="An account with this email already exists. Log in instead.",
         )
 
-    now = datetime.now(timezone.utc)
-    if existing_user is None:
-        new_user = models.User(
-            email=normalized_email,
-            password_hash=hash_password(user.password),
-            email_verified=True,  # Auto-verify: SMTP not configured, so allow immediate login
-        )
-        try:
-            db.add(new_user)
-            db.flush()
-            db.add(models.BusinessSettings(
-                user_id=new_user.id,
-                business_name="Store Workspace",
-                owner_name=normalized_email.split("@", 1)[0],
-                email=normalized_email,
-                currency="INR",
-            ))
-            existing_user = new_user
-        except IntegrityError:
-            db.rollback()
-            raise HTTPException(
-                status_code=409,
-                detail="An account with this email already exists. Log in instead.",
-            )
-
-    # A repeat signup can request another link only after the resend cooldown.
-    if existing_user.email_verification_sent_at:
-        sent_at = existing_user.email_verification_sent_at
-        if sent_at.tzinfo is None:
-            sent_at = sent_at.replace(tzinfo=timezone.utc)
-        remaining = 60 - (now - sent_at).total_seconds()
-        if remaining > 0:
-            if db.new or db.dirty:
-                db.rollback()
-            raise HTTPException(
-                status_code=429,
-                detail="A verification email was just requested. Please wait a minute before trying again.",
-            )
-
-    token = create_verification_token()
-    existing_user.email_verification_token_hash = hash_verification_token(token)
-    existing_user.email_verification_expires_at = now + timedelta(hours=24)
-    existing_user.email_verification_sent_at = now
+    new_user = models.User(
+        email=normalized_email,
+        password_hash=hash_password(user.password),
+        # SMTP delivery is not configured, so accounts are usable immediately.
+        email_verified=True,
+    )
     try:
+        db.add(new_user)
+        db.flush()
+        db.add(models.BusinessSettings(
+            user_id=new_user.id,
+            business_name="Store Workspace",
+            owner_name=normalized_email.split("@", 1)[0],
+            email=normalized_email,
+            currency="INR",
+        ))
         db.commit()
-        db.refresh(existing_user)
+        db.refresh(new_user)
     except IntegrityError:
         db.rollback()
-        raise HTTPException(status_code=409, detail="This account could not be created. Please try again.")
+        raise HTTPException(
+            status_code=409,
+            detail="An account with this email already exists. Log in instead.",
+        )
 
-    email_sent = send_verification_email(existing_user.email, token)
     return {
-        "message": "Account created. Verify your email to activate your account.",
-        "user_id": existing_user.id,
-        "verification_required": True,
-        "email_sent": email_sent,
+        "message": "Account created. You can sign in now.",
+        "user_id": new_user.id,
+        "verification_required": False,
+        "email_sent": False,
     }
-
 
 # Login - Public API
 _LOGIN_ATTEMPTS = {}
@@ -901,12 +884,6 @@ def login_user(
 
     if existing_user is None or not verify_password(user.password, existing_user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password")
-
-    if not existing_user.email_verified:
-        raise HTTPException(
-            status_code=403,
-            detail="Please verify your email before logging in. Use the resend option to request a fresh link.",
-        )
 
     token = create_access_token(existing_user.id)
     return {
@@ -1875,3 +1852,17 @@ async def billing_webhook_paytm(request: Request, db: Session = Depends(get_db))
     if status in ("TXN_SUCCESS", "SUCCESS", "S"):
         _mark_order_paid(db, order, txn_id)
     return {"status": "ok"}
+
+
+# ================= FRONTEND (static SPA) =================
+# The whole site is deployed as one Vercel function, so the app serves the
+# generated frontend itself. API routes above always win, because the mount is
+# registered last and only handles what nothing else matched.
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+for _candidate in (_REPO_ROOT / "public", _REPO_ROOT):
+    if (_candidate / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=str(_candidate), html=True), name="frontend")
+        break
