@@ -1,25 +1,25 @@
 {
   "version": 2,
   "builds": [
-    { "src": "main.py", "use": "@vercel/python" },
+    { "src": "api/main.py", "use": "@vercel/python" },
     { "src": "public/**", "use": "@vercel/static" }
   ],
   "routes": [
-    { "src": "/auth/(.*)", "dest": "/main.py" },
-    { "src": "/products(.*)", "dest": "/main.py" },
-    { "src": "/sales(.*)", "dest": "/main.py" },
-    { "src": "/purchases(.*)", "dest": "/main.py" },
-    { "src": "/expenses(.*)", "dest": "/main.py" },
-    { "src": "/billing(.*)", "dest": "/main.py" },
-    { "src": "/settings(.*)", "dest": "/main.py" },
-    { "src": "/api/(.*)", "dest": "/main.py" },
-    { "src": "/debug/(.*)", "dest": "/main.py" },
-    { "src": "/assistant/(.*)", "dest": "/main.py" },
-    { "src": "/suppliers(.*)", "dest": "/main.py" },
-    { "src": "/customers(.*)", "dest": "/main.py" },
-    { "src": "/audit/(.*)", "dest": "/main.py" },
-    { "src": "/whatsapp/(.*)", "dest": "/main.py" },
-    { "src": "/team/(.*)", "dest": "/main.py" },
+    { "src": "/auth/(.*)", "dest": "/api/main.py" },
+    { "src": "/products(.*)", "dest": "/api/main.py" },
+    { "src": "/sales(.*)", "dest": "/api/main.py" },
+    { "src": "/purchases(.*)", "dest": "/api/main.py" },
+    { "src": "/expenses(.*)", "dest": "/api/main.py" },
+    { "src": "/billing(.*)", "dest": "/api/main.py" },
+    { "src": "/settings(.*)", "dest": "/api/main.py" },
+    { "src": "/api/(.*)", "dest": "/api/main.py" },
+    { "src": "/debug/(.*)", "dest": "/api/main.py" },
+    { "src": "/assistant/(.*)", "dest": "/api/main.py" },
+    { "src": "/suppliers(.*)", "dest": "/api/main.py" },
+    { "src": "/customers(.*)", "dest": "/api/main.py" },
+    { "src": "/audit/(.*)", "dest": "/api/main.py" },
+    { "src": "/whatsapp/(.*)", "dest": "/api/main.py" },
+    { "src": "/team/(.*)", "dest": "/api/main.py" },
     { "src": "/(.*)", "dest": "public/$1" }
   ]
 }
