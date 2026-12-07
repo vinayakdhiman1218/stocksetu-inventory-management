@@ -6,6 +6,8 @@
   ],
   "routes": [
     { "src": "/auth/(.*)", "dest": "/api/main.py" },
+    { "src": "/register", "dest": "/api/main.py" },
+    { "src": "/login", "dest": "/api/main.py" },
     { "src": "/products(.*)", "dest": "/api/main.py" },
     { "src": "/sales(.*)", "dest": "/api/main.py" },
     { "src": "/purchases(.*)", "dest": "/api/main.py" },
