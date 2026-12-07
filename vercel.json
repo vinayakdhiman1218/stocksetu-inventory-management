@@ -1,5 +1,9 @@
 {
   "version": 2,
+  "builds": [
+    { "src": "main.py", "use": "@vercel/python" },
+    { "src": "public/**", "use": "@vercel/static" }
+  ],
   "routes": [
     { "src": "/auth/(.*)", "dest": "/main.py" },
     { "src": "/products(.*)", "dest": "/main.py" },
