@@ -1,6 +1,7 @@
 
 import logging
 import os
+import time
 import secrets
 import json
 import uuid
@@ -43,25 +44,71 @@ _MIGRATION_ERROR = None
 _SCHEMA_READY = False
 
 
+SCHEMA_VERSION = 2
+_SCHEMA_TIMING = {}
+
+
+def _read_schema_version(connection) -> int:
+    row = connection.execute(text("SELECT version FROM schema_meta LIMIT 1")).first()
+    return int(row[0]) if row and row[0] is not None else 0
+
+
+def _write_schema_version(connection) -> None:
+    connection.execute(text("CREATE TABLE IF NOT EXISTS schema_meta (version INTEGER NOT NULL)"))
+    connection.execute(text("DELETE FROM schema_meta"))
+    connection.execute(
+        text("INSERT INTO schema_meta (version) VALUES (:version)"),
+        {"version": SCHEMA_VERSION},
+    )
+
+
 def _ensure_schema() -> None:
-    """Create/upgrade the schema on the first query that actually needs the DB.
+    """Create/upgrade the schema on the first query that needs the database.
 
     This used to run at import time. Whenever the database was slow or
     unreachable the module never finished importing, so every request to the
     function hung with no response and no log. Importing the app must never
     perform network I/O.
 
-    The migration is written to use one metadata query per table: on a remote
-    Postgres every round trip costs real time, and the first request after a
-    cold start pays for all of them.
+    Once the schema is current a single ``SELECT version`` proves it, so a cold
+    start costs one round trip instead of a full migration.
     """
     global _SCHEMA_READY, _MIGRATION_ERROR
     if _SCHEMA_READY:
         return
     # Set first: a broken database must not retry on every single request.
     _SCHEMA_READY = True
+    started = time.perf_counter()
+
+    def _mark(step):
+        _SCHEMA_TIMING[step] = int((time.perf_counter() - started) * 1000)
+
     try:
+        try:
+            with engine.begin() as connection:
+                current_version = _read_schema_version(connection)
+        except Exception:
+            current_version = 0
+
+        if current_version >= SCHEMA_VERSION:
+            _mark("fast_path")
+            return
+
+        # The version table may simply be missing on a database that is already
+        # up to date. Prove it with one cheap query before re-running the whole
+        # migration (which is expensive on a remote Postgres).
+        try:
+            with engine.begin() as connection:
+                connection.execute(text("SELECT email_verified FROM users LIMIT 1"))
+                _write_schema_version(connection)
+            _mark("sentinel")
+            return
+        except Exception:
+            pass
+
+        step = time.perf_counter()
         Base.metadata.create_all(bind=engine)
+        _SCHEMA_TIMING["create_all_ms"] = int((time.perf_counter() - step) * 1000)
 
         expected_columns = {
             "products": (
@@ -104,13 +151,12 @@ def _ensure_schema() -> None:
             ),
         }
 
+        step = time.perf_counter()
         with engine.begin() as connection:
             for table, columns in expected_columns.items():
                 try:
                     existing = {c["name"] for c in inspect(connection).get_columns(table)}
                 except Exception:
-                    # Table does not exist (or cannot be inspected); create_all
-                    # above is the authority for new tables.
                     continue
                 for column_name, definition in columns:
                     if column_name in existing:
@@ -121,24 +167,27 @@ def _ensure_schema() -> None:
                         )
                     except Exception:
                         pass
-
-            # Repair legacy rows
             try:
                 connection.execute(text("UPDATE users SET email_verified = TRUE WHERE email_verified = FALSE"))
                 connection.execute(text("UPDATE products SET quantity = 0 WHERE quantity < 0"))
                 connection.execute(text("UPDATE products SET min_stock = 0 WHERE min_stock < 0"))
             except Exception:
                 pass
+        _SCHEMA_TIMING["columns_ms"] = int((time.perf_counter() - step) * 1000)
 
-        # Ensure the Expense table exists
         try:
             Base.metadata.create_all(bind=engine, tables=[models.Expense.__table__])
         except Exception:
             pass
 
+        with engine.begin() as connection:
+            _write_schema_version(connection)
+        _mark("migrated")
+
     except Exception as _mig_err:
         logging.getLogger(__name__).exception("schema setup failed: %s", _mig_err)
         _MIGRATION_ERROR = str(_mig_err)
+        _mark("failed")
 
 
 set_schema_initializer(_ensure_schema)
@@ -197,7 +246,14 @@ def debug_status():
         db_err = str(e)
     else:
         db_err = None
-    return {"migration_error": _MIGRATION_ERROR, "db_ok": db_ok, "db_error": db_err}
+    return {
+        "migration_error": _MIGRATION_ERROR,
+        "db_ok": db_ok,
+        "db_error": db_err,
+        "schema_ready": _SCHEMA_READY,
+        "schema_timing_ms": _SCHEMA_TIMING,
+        "schema_version": SCHEMA_VERSION,
+    }
 
 
 # ================= PRODUCTS =================
