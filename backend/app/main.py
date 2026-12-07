@@ -782,7 +782,7 @@ def register_user(
         new_user = models.User(
             email=normalized_email,
             password_hash=hash_password(user.password),
-            email_verified=False,
+            email_verified=True,  # Auto-verify: SMTP not configured, so allow immediate login
         )
         try:
             db.add(new_user)
@@ -880,13 +880,6 @@ def login_user(
         _record_login_failure(request, user.email)
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
-    if not existing_user.email_verified:
-        _record_login_failure(request, user.email)
-        raise HTTPException(
-            status_code=403,
-            detail="Please verify your email before logging in. Use the resend option to request a fresh link.",
-        )
-
     _clear_login_failures(request, user.email)
     _audit(db, existing_user.id, 'auth.login')
 
@@ -936,8 +929,8 @@ def refresh_access_token(payload: schemas.RefreshTokenRequest, db: Session = Dep
     if expires_at <= datetime.now(timezone.utc):
         raise HTTPException(status_code=401, detail="Refresh token expired")
     user = db.query(models.User).filter(models.User.id == row.user_id).first()
-    if user is None or not user.email_verified:
-        raise HTTPException(status_code=401, detail="User not found or unverified")
+    if user is None:
+        raise HTTPException(status_code=401, detail="User not found")
     # rotate
     row.revoked = True
     new_raw = create_refresh_token()
